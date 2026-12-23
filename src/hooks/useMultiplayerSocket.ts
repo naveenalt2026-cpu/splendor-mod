@@ -54,9 +54,19 @@ export function useMultiplayerSocket() {
   const [lobbyPlayers, setLobbyPlayers] = useState<SessionPlayer[]>([]);
   const [canStart, setCanStart] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSessionVerified, setIsSessionVerified] = useState(false);
 
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<any>(null);
+  const errorTimeoutRef = useRef<any>(null);
+  const pendingMessagesRef = useRef<ClientMessage[]>([]);
+  const isCreatingHostRef = useRef(false);
+
+  const showError = useCallback((msg: string) => {
+    setErrorMessage(msg);
+    clearTimeout(errorTimeoutRef.current);
+    errorTimeoutRef.current = setTimeout(() => setErrorMessage(null), 5000);
+  }, []);
 
   // Active session credentials ref for socket event handlers without stale closures
   const activeSessionRef = useRef<{
@@ -90,16 +100,29 @@ export function useMultiplayerSocket() {
       setIsConnected(true);
       setErrorMessage(null);
 
+      // Flush queued messages first and see if a fresh create/join supersedes auto-reconnect
+      const queued = pendingMessagesRef.current.splice(0, pendingMessagesRef.current.length);
+      const hasFreshHostCreate = queued.some(
+        (m) => m.type === 'host_create_session'
+      );
+      const hasFreshPlayerJoin = queued.some(
+        (m) => m.type === 'player_join_session'
+      );
+
+      for (const msg of queued) {
+        ws.send(JSON.stringify(msg));
+      }
+
       const cur = activeSessionRef.current;
-      // Auto re-authenticate host
-      if (cur.isHost && cur.sessionId) {
+      // Auto re-authenticate host only if we aren't already creating a brand-new room
+      if (!hasFreshHostCreate && cur.isHost && cur.sessionId) {
         ws.send(
           JSON.stringify({
             type: 'host_reconnect',
             sessionId: cur.sessionId,
           })
         );
-      } else if (cur.sessionId && cur.playerId && cur.playerName) {
+      } else if (!hasFreshHostCreate && !hasFreshPlayerJoin && cur.sessionId && cur.playerId && cur.playerName) {
         // Auto re-authenticate mobile player
         setIsReconnecting(true);
         ws.send(
@@ -116,8 +139,9 @@ export function useMultiplayerSocket() {
 
     ws.onclose = () => {
       setIsConnected(false);
-      // Attempt reconnect if session was active
-      if (activeSessionRef.current.sessionId) {
+      isCreatingHostRef.current = false;
+      // Attempt reconnect if session was active or host is trying to create a room
+      if (activeSessionRef.current.sessionId || activeSessionRef.current.isHost) {
         setIsReconnecting(true);
         clearTimeout(reconnectTimeoutRef.current);
         reconnectTimeoutRef.current = setTimeout(() => {
@@ -135,19 +159,40 @@ export function useMultiplayerSocket() {
         const msg: ServerMessage = JSON.parse(event.data);
 
         switch (msg.type) {
-          case 'session_created':
+          case 'session_created': {
+            const isDifferentRoom = activeSessionRef.current.sessionId !== msg.sessionId;
+            isCreatingHostRef.current = false;
+            clearPlayerSession();
+            setErrorMessage(null);
             setSessionId(msg.sessionId);
             setJoinUrl(msg.joinUrl);
             if (msg.internetJoinUrl) setInternetJoinUrl(msg.internetJoinUrl);
             if (msg.lanJoinUrl) setLanJoinUrl(msg.lanJoinUrl);
             setIsHost(true);
+            setIsSessionVerified(true);
             setIsReconnecting(false);
-            activeSessionRef.current.isHost = true;
-            activeSessionRef.current.sessionId = msg.sessionId;
+            setMyPlayerId(null);
+            setMyPlayerIndex(null);
+            setPrivateState(null);
+            if (isDifferentRoom) {
+              setPublicState(null);
+              setLobbyPlayers([]);
+              setCanStart(false);
+            }
+            activeSessionRef.current = {
+              sessionId: msg.sessionId,
+              playerId: null,
+              playerName: null,
+              avatar: null,
+              isHost: true,
+            };
             saveHostSession(msg.sessionId);
             break;
+          }
 
           case 'session_closed':
+            isCreatingHostRef.current = false;
+            setIsSessionVerified(false);
             clearPlayerSession();
             clearHostSession();
             setSessionId(null);
@@ -156,8 +201,9 @@ export function useMultiplayerSocket() {
             setPublicState(null);
             setPrivateState(null);
             setLobbyPlayers([]);
+            setCanStart(false);
             setIsReconnecting(false);
-            setErrorMessage(msg.message || 'The host has closed this room.');
+            showError(msg.message || 'The host has closed this room.');
             activeSessionRef.current = {
               sessionId: null,
               playerId: null,
@@ -168,11 +214,13 @@ export function useMultiplayerSocket() {
             break;
 
           case 'player_join_success': {
+            setErrorMessage(null);
             setSessionId(msg.sessionId);
             setMyPlayerId(msg.playerId);
             setMyPlayerIndex(msg.playerIndex);
             setPublicState(msg.publicState);
             setPrivateState(msg.privateState);
+            setIsSessionVerified(true);
             setIsReconnecting(false);
 
             const myPlayer =
@@ -216,7 +264,7 @@ export function useMultiplayerSocket() {
 
           case 'action_error':
           case 'error': {
-            setErrorMessage(msg.message);
+            showError(msg.message);
             // If session expired or player could not be reconnected
             if (
               msg.message.includes('Session not found') ||
@@ -225,6 +273,7 @@ export function useMultiplayerSocket() {
             ) {
               clearPlayerSession();
               clearHostSession();
+              setIsSessionVerified(false);
               setIsReconnecting(false);
               setMyPlayerId(null);
               setMyPlayerIndex(null);
@@ -238,7 +287,6 @@ export function useMultiplayerSocket() {
                 isHost: false,
               };
             }
-            setTimeout(() => setErrorMessage(null), 4000);
             break;
           }
 
@@ -252,7 +300,7 @@ export function useMultiplayerSocket() {
 
     socketRef.current = ws;
     return ws;
-  }, []);
+  }, [showError]);
 
   // Connect on mount if session exists
   useEffect(() => {
@@ -315,13 +363,13 @@ export function useMultiplayerSocket() {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(msg));
       } else {
-        ws.addEventListener(
-          'open',
-          () => {
-            ws.send(JSON.stringify(msg));
-          },
-          { once: true }
-        );
+        // Deduplicate queued host_create_session so we never spin up orphaned duplicate rooms
+        if (msg.type === 'host_create_session') {
+          pendingMessagesRef.current = pendingMessagesRef.current.filter(
+            (m) => m.type !== 'host_create_session'
+          );
+        }
+        pendingMessagesRef.current.push(msg);
       }
     },
     [getSocket]
@@ -329,7 +377,25 @@ export function useMultiplayerSocket() {
 
   const createHostSession = useCallback(
     (targetVP = 15) => {
-      activeSessionRef.current.isHost = true;
+      if (isCreatingHostRef.current) return;
+      isCreatingHostRef.current = true;
+      clearPlayerSession();
+      setErrorMessage(null);
+      setIsSessionVerified(false);
+      setIsHost(true);
+      setMyPlayerId(null);
+      setMyPlayerIndex(null);
+      setPublicState(null);
+      setPrivateState(null);
+      setLobbyPlayers([]);
+      setCanStart(false);
+      activeSessionRef.current = {
+        sessionId: null,
+        playerId: null,
+        playerName: null,
+        avatar: null,
+        isHost: true,
+      };
       sendMessage({ type: 'host_create_session', targetVP });
     },
     [sendMessage]
@@ -374,6 +440,8 @@ export function useMultiplayerSocket() {
         playerId: cur.playerId,
       });
     }
+    isCreatingHostRef.current = false;
+    setIsSessionVerified(false);
     clearPlayerSession();
     clearHostSession();
     setSessionId(null);
@@ -382,6 +450,7 @@ export function useMultiplayerSocket() {
     setPublicState(null);
     setPrivateState(null);
     setLobbyPlayers([]);
+    setCanStart(false);
     setIsReconnecting(false);
     setIsHost(false);
     activeSessionRef.current = {
@@ -435,17 +504,23 @@ export function useMultiplayerSocket() {
 
   const closeHostSession = useCallback(() => {
     const cur = activeSessionRef.current;
-    if (cur.sessionId) {
+    if (cur.sessionId && cur.isHost) {
       sendMessage({
         type: 'host_close_session',
         sessionId: cur.sessionId,
       });
     }
+    isCreatingHostRef.current = false;
+    setIsSessionVerified(false);
     clearHostSession();
     setSessionId(null);
+    setJoinUrl(null);
+    setInternetJoinUrl(null);
+    setLanJoinUrl(null);
     setPublicState(null);
     setPrivateState(null);
     setLobbyPlayers([]);
+    setCanStart(false);
     setIsHost(false);
     activeSessionRef.current = {
       sessionId: null,
@@ -459,17 +534,28 @@ export function useMultiplayerSocket() {
   const createNewHostRoom = useCallback(
     (targetVP = 15) => {
       const cur = activeSessionRef.current;
-      if (cur.sessionId) {
+      if (cur.sessionId && cur.isHost) {
         sendMessage({
           type: 'host_close_session',
           sessionId: cur.sessionId,
         });
       }
+      isCreatingHostRef.current = true;
       clearHostSession();
+      clearPlayerSession();
+      setErrorMessage(null);
+      setIsSessionVerified(false);
+      setIsHost(true);
       setSessionId(null);
+      setJoinUrl(null);
+      setInternetJoinUrl(null);
+      setLanJoinUrl(null);
+      setMyPlayerId(null);
+      setMyPlayerIndex(null);
       setPublicState(null);
       setPrivateState(null);
       setLobbyPlayers([]);
+      setCanStart(false);
       activeSessionRef.current = {
         sessionId: null,
         playerId: null,
@@ -501,6 +587,7 @@ export function useMultiplayerSocket() {
   return {
     isConnected,
     isReconnecting,
+    isSessionVerified,
     sessionId,
     joinUrl,
     internetJoinUrl,

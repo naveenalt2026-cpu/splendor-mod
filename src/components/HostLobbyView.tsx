@@ -14,11 +14,15 @@ import {
   Globe,
   Wifi,
   ExternalLink,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { SessionPlayer } from '../types/multiplayer.ts';
 
 interface HostLobbyViewProps {
   sessionId: string;
+  isSessionReady?: boolean;
+  errorMessage?: string | null;
   joinUrl: string;
   internetJoinUrl?: string | null;
   lanJoinUrl?: string | null;
@@ -32,6 +36,8 @@ interface HostLobbyViewProps {
 
 export const HostLobbyView: React.FC<HostLobbyViewProps> = ({
   sessionId,
+  isSessionReady = true,
+  errorMessage = null,
   joinUrl,
   internetJoinUrl,
   lanJoinUrl,
@@ -163,31 +169,55 @@ export const HostLobbyView: React.FC<HostLobbyViewProps> = ({
 
           {/* Large High-Contrast QR Code */}
           <div className="p-4 bg-[#0B0F1A] rounded-2xl border border-white/10 shadow-xl relative group">
-            <QRCodeSVG
-              value={activeJoinUrl}
-              size={220}
-              bgColor="#090d16"
-              fgColor="#fbbf24"
-              level="H"
-              includeMargin
-            />
+            {isSessionReady ? (
+              <QRCodeSVG
+                value={activeJoinUrl}
+                size={220}
+                bgColor="#090d16"
+                fgColor="#fbbf24"
+                level="H"
+                includeMargin
+              />
+            ) : (
+              <div className="w-[220px] h-[220px] flex flex-col items-center justify-center gap-3 text-amber-300/90">
+                <Loader2 size={32} className="animate-spin text-amber-400" />
+                <span className="font-['Cinzel'] font-bold text-xs tracking-wider uppercase text-center">
+                  Connecting to Server...
+                </span>
+              </div>
+            )}
             <div className="absolute inset-0 border-2 border-amber-300/30 rounded-2xl pointer-events-none" />
           </div>
+
+          {errorMessage && (
+            <div className="mt-3 w-full p-2.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-200 text-xs flex items-center gap-2 text-left">
+              <AlertCircle size={15} className="text-red-400 shrink-0" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
 
           {/* Room Code Display */}
           <div className="mt-4 w-full">
             <div className="text-[11px] font-['Cinzel'] tracking-widest text-slate-400 uppercase">
               Room Code
             </div>
-            <div className="font-['Cinzel'] font-black text-3xl sm:text-4xl text-amber-300 tracking-widest my-1 drop-shadow">
-              {sessionId}
+            <div
+              data-testid="host-room-code"
+              className="font-['Cinzel'] font-black text-3xl sm:text-4xl text-amber-300 tracking-widest my-1 drop-shadow"
+            >
+              {isSessionReady ? sessionId : 'CREATING...'}
             </div>
 
             {/* Copy Join Link Button */}
             <button
               type="button"
+              disabled={!isSessionReady}
               onClick={handleCopy}
-              className="mt-2 w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-400/60 text-xs font-semibold text-slate-200 hover:text-amber-200 flex items-center justify-center gap-2 transition-all cursor-pointer shadow"
+              className={`mt-2 w-full py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all shadow ${
+                isSessionReady
+                  ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 hover:border-amber-400/60 text-slate-200 hover:text-amber-200 cursor-pointer'
+                  : 'bg-slate-900/50 border-white/10 text-slate-500 cursor-not-allowed opacity-60'
+              }`}
             >
               {copied ? (
                 <>
@@ -211,15 +241,19 @@ export const HostLobbyView: React.FC<HostLobbyViewProps> = ({
               <br />
               <span>
                 2. Or open:{' '}
-                <a
-                  href={activeJoinUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-amber-300 underline font-mono text-[10px] break-all inline-flex items-center gap-1"
-                >
-                  <span>{activeJoinUrl}</span>
-                  <ExternalLink size={10} className="shrink-0" />
-                </a>
+                {isSessionReady ? (
+                  <a
+                    href={activeJoinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-300 underline font-mono text-[10px] break-all inline-flex items-center gap-1"
+                  >
+                    <span>{activeJoinUrl}</span>
+                    <ExternalLink size={10} className="shrink-0" />
+                  </a>
+                ) : (
+                  <span className="text-slate-500 font-mono text-[10px]">Preparing invite link...</span>
+                )}
               </span>
             </div>
           </div>

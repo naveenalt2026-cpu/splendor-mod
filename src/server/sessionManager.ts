@@ -78,7 +78,7 @@ export class SessionManager {
   }
 
   public getSession(sessionId: string): GameSession | undefined {
-    return this.sessions.get(sessionId.toUpperCase());
+    return this.sessions.get(sessionId.trim().toUpperCase());
   }
 
   public setHostSocket(sessionId: string, hostWs: WebSocket): boolean {
@@ -136,7 +136,7 @@ export class SessionManager {
     if (existingPlayerId) {
       const existing = session.players.find(p => p.id === existingPlayerId);
       if (existing) {
-        const timerKey = `${sessionId}:${existingPlayerId}`;
+        const timerKey = `${session.sessionId}:${existingPlayerId}`;
         const timer = this.disconnectTimers.get(timerKey);
         if (timer) {
           clearTimeout(timer);
@@ -166,7 +166,7 @@ export class SessionManager {
         p => !p.connected && !p.isAI && p.name.trim().toLowerCase() === trimmedName
       );
       if (offlineMatch) {
-        const timerKey = `${sessionId}:${offlineMatch.id}`;
+        const timerKey = `${session.sessionId}:${offlineMatch.id}`;
         const timer = this.disconnectTimers.get(timerKey);
         if (timer) {
           clearTimeout(timer);
@@ -294,7 +294,7 @@ export class SessionManager {
     player.connected = false;
     player.ws = null;
 
-    const timerKey = `${sessionId}:${playerId}`;
+    const timerKey = `${session.sessionId}:${playerId}`;
     const existingTimer = this.disconnectTimers.get(timerKey);
     if (existingTimer) {
       clearTimeout(existingTimer);
@@ -308,12 +308,12 @@ export class SessionManager {
         // Disconnect grace period (90 seconds) for lobby disconnections
         const timer = setTimeout(() => {
           this.disconnectTimers.delete(timerKey);
-          const s = this.getSession(sessionId);
+          const s = this.getSession(session.sessionId);
           if (s && s.status === 'lobby') {
             const pl = s.players.find(p => p.id === playerId);
             if (pl && !pl.connected) {
               s.players = s.players.filter(p => p.id !== playerId);
-              this.broadcastLobbyUpdate(sessionId);
+              this.broadcastLobbyUpdate(session.sessionId);
             }
           }
         }, 90000);

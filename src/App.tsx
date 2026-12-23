@@ -63,6 +63,7 @@ export default function App() {
   const {
     isConnected,
     isReconnecting,
+    isSessionVerified,
     sessionId,
     joinUrl,
     internetJoinUrl,
@@ -113,7 +114,9 @@ export default function App() {
       return (
         <Suspense fallback={<ViewLoadingFallback />}>
           <HostLobbyView
-            sessionId={sessionId || 'INITIALIZING...'}
+            sessionId={isSessionVerified && sessionId ? sessionId : 'CREATING...'}
+            isSessionReady={isSessionVerified && Boolean(sessionId)}
+            errorMessage={errorMessage}
             joinUrl={joinUrl || `${window.location.origin}/?session=${sessionId || ''}&role=player`}
             internetJoinUrl={internetJoinUrl}
             lanJoinUrl={lanJoinUrl}
@@ -176,10 +179,14 @@ export default function App() {
         <Suspense fallback={<ViewLoadingFallback />}>
           <MobileJoinScreen
             initialSessionId={sessionParam || sessionId || ''}
+            errorMessage={errorMessage}
             onJoin={(sCode, name, avatar) => {
               joinSession(sCode, name, avatar);
             }}
-            onSwitchToHost={() => setMode('host')}
+            onSwitchToHost={() => {
+              createNewHostRoom(15);
+              setMode('host');
+            }}
           />
         </Suspense>
       );
@@ -270,8 +277,8 @@ export default function App() {
               onMouseEnter={() => ambientMusic.playCardHover(0)}
               onClick={() => {
                 ambientMusic.stop();
+                createNewHostRoom(15);
                 setMode('host');
-                createHostSession(15);
               }}
               className="w-full p-4 rounded-2xl bg-[#0B0F1A]/80 hover:bg-[#0B0F1A] border border-amber-500/50 hover:border-amber-400 flex items-center gap-4 transition-all hover:scale-[1.015] shadow-lg hover:shadow-[0_0_30px_rgba(245,158,11,0.3)] cursor-pointer text-left group backdrop-blur-md"
             >

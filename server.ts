@@ -179,29 +179,49 @@ wss.on('connection', (ws: WebSocket, req) => {
 
         case 'host_reconnect': {
           if (!data.sessionId) return;
-          const session = sessionManager.getSession(data.sessionId);
-          if (session) {
-            sessionManager.setHostSocket(session.sessionId, ws);
-            boundSessionId = session.sessionId;
+          const existingSession = sessionManager.getSession(data.sessionId);
+          if (existingSession) {
+            sessionManager.setHostSocket(existingSession.sessionId, ws);
+            boundSessionId = existingSession.sessionId;
+            isHost = true;
 
-            const { joinUrl, internetJoinUrl, lanJoinUrl } = getNetworkUrls(session.sessionId, req);
+            const { joinUrl, internetJoinUrl, lanJoinUrl } = getNetworkUrls(existingSession.sessionId, req);
 
             ws.send(
               JSON.stringify({
                 type: 'session_created',
-                sessionId: session.sessionId,
+                sessionId: existingSession.sessionId,
                 joinUrl,
                 internetJoinUrl,
                 lanJoinUrl,
               })
             );
 
-            const publicState = sessionManager.getPublicState(session.sessionId);
-            if (session.status === 'lobby') {
-              sessionManager.broadcastLobbyUpdate(session.sessionId);
+            const publicState = sessionManager.getPublicState(existingSession.sessionId);
+            if (existingSession.status === 'lobby') {
+              sessionManager.broadcastLobbyUpdate(existingSession.sessionId);
             } else if (publicState) {
               ws.send(JSON.stringify({ type: 'game_state_sync', publicState }));
             }
+          } else {
+            // Stale sessionId from localStorage (e.g. server restarted or room expired).
+            // Automatically provision a fresh live room so the host never displays a dead code.
+            const freshSession = sessionManager.createSession(ws, 15);
+            boundSessionId = freshSession.sessionId;
+            isHost = true;
+
+            const { joinUrl, internetJoinUrl, lanJoinUrl } = getNetworkUrls(freshSession.sessionId, req);
+
+            ws.send(
+              JSON.stringify({
+                type: 'session_created',
+                sessionId: freshSession.sessionId,
+                joinUrl,
+                internetJoinUrl,
+                lanJoinUrl,
+              })
+            );
+            sessionManager.broadcastLobbyUpdate(freshSession.sessionId);
           }
           break;
         }
@@ -209,7 +229,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         case 'host_close_session': {
           if (!data.sessionId) return;
           sessionManager.closeSession(data.sessionId);
-          if (boundSessionId === data.sessionId.toUpperCase()) {
+          if (boundSessionId === data.sessionId.trim().toUpperCase()) {
             boundSessionId = null;
           }
           break;
@@ -229,8 +249,9 @@ wss.on('connection', (ws: WebSocket, req) => {
         }
 
         case 'player_join_session': {
+          const normalizedCode = data.sessionId.trim().toUpperCase();
           const result = sessionManager.addPlayer(
-            data.sessionId,
+            normalizedCode,
             data.playerName,
             data.avatar,
             ws,
@@ -242,7 +263,7 @@ wss.on('connection', (ws: WebSocket, req) => {
             return;
           }
 
-          boundSessionId = data.sessionId.toUpperCase();
+          boundSessionId = normalizedCode;
           boundPlayerId = result.player.id;
 
           const publicState = sessionManager.getPublicState(boundSessionId);

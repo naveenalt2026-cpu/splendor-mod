@@ -219,4 +219,22 @@ test('SessionManager closes session and notifies connected players', () => {
   assert.equal(parsed.type, 'session_closed');
 });
 
+test('SessionManager normalizes whitespace and casing for room code joins and reconnects', () => {
+  const sm = new SessionManager();
+  const mockWs1 = {} as WebSocket;
+  const mockWs2 = {} as WebSocket;
+  const session = sm.createSession(mockWs1);
+  const paddedLowerCode = `  ${session.sessionId.toLowerCase()}  `;
 
+  assert.equal(sm.getSession(paddedLowerCode)?.sessionId, session.sessionId);
+
+  const joinRes = sm.addPlayer(paddedLowerCode, 'Beatrice', '💎', mockWs1);
+  assert.ok(!('error' in joinRes));
+  assert.equal(joinRes.player.playerIndex, 0);
+
+  sm.removePlayer(paddedLowerCode, joinRes.player.id, false);
+  const reconnectRes = sm.addPlayer(paddedLowerCode, 'Beatrice', '💎', mockWs2, joinRes.player.id);
+  assert.ok(!('error' in reconnectRes));
+  assert.equal(reconnectRes.isReconnection, true);
+  assert.equal(reconnectRes.player.connected, true);
+});

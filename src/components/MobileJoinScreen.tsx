@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Crown, Sparkles, Smartphone, ArrowRight } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Smartphone, ArrowRight, AlertCircle } from 'lucide-react';
 import { getStoredPlayerSession } from '../utils/sessionStorage.ts';
 
 interface MobileJoinScreenProps {
   initialSessionId: string;
+  errorMessage?: string | null;
   onJoin: (sessionId: string, playerName: string, avatar: string) => void;
   onSwitchToHost: () => void;
 }
@@ -13,6 +14,7 @@ const AVATARS = ['👑', '👸', '🧙‍♂️', '🧝‍♂️', '🧔', '🎨
 
 export const MobileJoinScreen: React.FC<MobileJoinScreenProps> = ({
   initialSessionId,
+  errorMessage = null,
   onJoin,
   onSwitchToHost,
 }) => {
@@ -22,6 +24,14 @@ export const MobileJoinScreen: React.FC<MobileJoinScreenProps> = ({
     stored?.playerName || RENAISSANCE_NAMES[Math.floor(Math.random() * RENAISSANCE_NAMES.length)]
   );
   const [selectedAvatar, setSelectedAvatar] = useState(stored?.avatar || AVATARS[0]);
+  const lastInitialRef = useRef(initialSessionId);
+
+  useEffect(() => {
+    if (initialSessionId && initialSessionId !== lastInitialRef.current) {
+      lastInitialRef.current = initialSessionId;
+      setSessionId(initialSessionId.toUpperCase());
+    }
+  }, [initialSessionId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,15 +56,29 @@ export const MobileJoinScreen: React.FC<MobileJoinScreenProps> = ({
           Connected as a mobile player to the central Table Host.
         </p>
 
+        {errorMessage && (
+          <div
+            role="alert"
+            className="w-full mb-3 p-3 rounded-xl bg-red-950/80 border border-red-500/50 text-red-200 text-xs flex items-center gap-2"
+          >
+            <AlertCircle size={16} className="text-red-400 shrink-0" />
+            <span className="text-left leading-tight">{errorMessage}</span>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="w-full flex flex-col landscape:grid landscape:grid-cols-2 gap-3 sm:gap-4">
           {/* Left Column in Landscape: Code & Name */}
           <div className="flex flex-col gap-3">
             {/* Room Code Input */}
             <div>
-              <label className="block text-[11px] font-['Cinzel'] font-bold text-amber-300 uppercase tracking-wider mb-1">
+              <label
+                htmlFor="join-room-code"
+                className="block text-[11px] font-['Cinzel'] font-bold text-amber-300 uppercase tracking-wider mb-1"
+              >
                 Room Session Code
               </label>
               <input
+                id="join-room-code"
                 type="text"
                 value={sessionId}
                 onChange={e => setSessionId(e.target.value.toUpperCase())}
@@ -66,10 +90,14 @@ export const MobileJoinScreen: React.FC<MobileJoinScreenProps> = ({
 
             {/* Player Name Input */}
             <div>
-              <label className="block text-[11px] font-['Cinzel'] font-bold text-amber-300 uppercase tracking-wider mb-1">
+              <label
+                htmlFor="join-player-name"
+                className="block text-[11px] font-['Cinzel'] font-bold text-amber-300 uppercase tracking-wider mb-1"
+              >
                 Your Name
               </label>
               <input
+                id="join-player-name"
                 type="text"
                 value={playerName}
                 onChange={e => setPlayerName(e.target.value)}
